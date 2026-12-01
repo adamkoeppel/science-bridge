@@ -2,6 +2,8 @@
 
 Drive and monitor **Claude Science** from **Claude Code**, so you can also do it from your phone.
 
+> **Note:** Claude Science is a limited beta from Anthropic that runs locally on macOS. This project only helps if you already have it installed. It's an unofficial, community-built tool, not an Anthropic product.
+
 Claude Science is a great research workbench, but it lives in one browser tab on one Mac. Long runs, such as a weekend retrain or a 500-candidate screen, mean checking back at the laptop. science-bridge connects it to Claude Code:
 
 - **MCP tools.** Any Claude Code session can list sessions, read transcripts, send messages, approve plans, cancel, resume and start new sessions.
@@ -20,6 +22,7 @@ Claude Science daemon ─▶ scb watch ─▶ Monitor in Conductor session ─�
 Requires macOS, [uv](https://docs.astral.sh/uv/), Claude Code, and Claude Science running.
 
 ```bash
+git clone https://github.com/adamkoeppel/science-bridge ~/repos/science-bridge
 cd ~/repos/science-bridge
 uv sync
 uv run scb doctor                      # database, daemon, login all ok?
