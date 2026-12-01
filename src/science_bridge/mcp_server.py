@@ -10,7 +10,7 @@ import json
 
 from mcp.server.fastmcp import FastMCP
 
-from . import api, db
+from . import api, conductor, db, digest as digest_mod, rules
 from .api import DaemonError
 
 mcp = FastMCP(
@@ -22,7 +22,11 @@ mcp = FastMCP(
         "new_session. Never grant 'always' unless the user says so. Session refs accept a full id, "
         "an 8-char id prefix, or part of the session name. Messages you send appear in Claude "
         "Science as if the user typed them, so only send what the user asked you to send, and "
-        "confirm destructive actions (cancel) with the user first."
+        "confirm destructive actions (cancel) with the user first. Conductor tools organise sessions "
+        "into the user's workstreams (workstreams, update_workstream, add_workstream, assign_session), "
+        "report (digest, blocked_on_me, audit_log) and manage standing rules for routine cards "
+        "(show_rules, add_rule, set_rules_enabled, conductor_pause, conductor_resume). Only change "
+        "rules, workstreams or pause state when the user explicitly asks."
     ),
 )
 
@@ -235,6 +239,151 @@ def new_session(project: str, text: str) -> str:
         return _j(api.Client().new_session(match[0]["id"], text))
     except DaemonError as e:
         return f"NOT DONE: {e}"
+
+
+
+# ------------------------------------------------------------------ Conductor
+
+
+@mcp.tool()
+def workstreams() -> str:
+    """The user's workstreams (goal, projects, next step, blocked on, level, status), each with
+    its current running / waiting session counts. Creates the file from Claude Science projects
+    the first time."""
+    with db.connect() as conn:
+        ws = conductor.seed_workstreams(conn)
+        active = db.list_sessions(conn, status="active", limit=500)
+    out = []
+    for w in ws:
+        mine = [s for s in active if conductor.workstream_for(ws, s.id, s.project_id) is w]
+        out.append({**w, "running": sum(s.status == "processing" for s in mine),
+                    "waiting_on_you": sum(s.status in db.NEEDS_YOU for s in mine)})
+    return _j(out)
+
+
+@mcp.tool()
+def update_workstream(
+    workstream: str,
+    name: str | None = None,
+    goal: str | None = None,
+    next: str | None = None,
+    blocked_on: str | None = None,
+    notes: str | None = None,
+    status: str | None = None,
+    level: str | None = None,
+    projects: list[str] | None = None,
+) -> str:
+    """Change fields of a workstream (id or part of its name). status: active | paused | done |
+    archived. level: watch | propose | act (only watch is active in this version). Pass only the
+    fields the user asked to change."""
+    try:
+        return _j(conductor.update_workstream(workstream, name=name, goal=goal, next=next,
+                                              blocked_on=blocked_on, notes=notes, status=status,
+                                              level=level, projects=projects))
+    except ValueError as e:
+        return f"NOT DONE: {e}"
+
+
+@mcp.tool()
+def add_workstream(name: str, goal: str = "", projects: list[str] | None = None) -> str:
+    """Create a workstream. projects: Claude Science project names or ids (see list_projects)."""
+    ids: list[str] = []
+    if projects:
+        with db.connect() as conn:
+            projs = db.list_projects(conn)
+        for ref in projects:
+            m = [p for p in projs if p["id"] == ref] or [p for p in projs if ref.lower() in (p["name"] or "").lower()]
+            if len(m) != 1:
+                return f"NOT DONE: project {ref!r} matched {len(m)}: {[p['name'] for p in m][:8]}"
+            ids.append(m[0]["id"])
+    return _j(conductor.add_workstream(name, goal, ids))
+
+
+@mcp.tool()
+def assign_session(session: str, workstream: str) -> str:
+    """Put a session in a workstream (overrides its project's workstream)."""
+    s = _resolve(session)
+    try:
+        return _j(conductor.assign_session(s.id, workstream))
+    except ValueError as e:
+        return f"NOT DONE: {e}"
+
+
+@mcp.tool()
+def digest(mark: bool = False) -> str:
+    """Per-workstream digest since the last scheduled digest (or 24 h): finished, failed, running,
+    waiting on the user, open cards, cost, and cards the rules answered automatically.
+    Use mark=True only when answering a scheduled DIGEST event (it resets the baseline)."""
+    with db.connect() as conn:
+        return _j(digest_mod.build(conn, mark=mark))
+
+
+@mcp.tool()
+def blocked_on_me() -> str:
+    """Everything waiting on the user right now (cards, questions, plans), oldest first."""
+    with db.connect() as conn:
+        return _j(digest_mod.blocked_on_me(conn))
+
+
+@mcp.tool()
+def show_rules() -> str:
+    """The standing rules for routine approval cards, whether they're enabled, and whether the
+    Conductor is paused."""
+    cfg = rules.load()
+    return _j({**cfg, "paused": conductor.load_config().get("paused", False),
+               "never_automatic": sorted(rules.NEVER_AUTO)})
+
+
+@mcp.tool()
+def add_rule(
+    kind: str,
+    decide: str = "allow_once",
+    hosts: list[str] | None = None,
+    names: list[str] | None = None,
+    tools: list[str] | None = None,
+    max_usd: float | None = None,
+    workstreams: list[str] | None = None,
+    note: str | None = None,
+) -> str:
+    """Add a standing rule, only when the user explicitly asks for one.
+    kind: network (hosts, globs like "*.usgs.gov") | credential_access (names) |
+    local_exec (tools, e.g. manage_packages) | usage_checkpoint (max_usd).
+    decide: allow_once | allow_conversation | deny."""
+    rule: dict = {"kind": kind, "decide": decide}
+    for k, v in (("hosts", hosts), ("names", names), ("tools", tools), ("max_usd", max_usd),
+                 ("workstreams", workstreams), ("note", note)):
+        if v is not None:
+            rule[k] = v
+    try:
+        added = rules.add(rule)
+    except ValueError as e:
+        return f"NOT DONE: {e}"
+    return _j({"added": added, "rules_enabled": rules.load()["enabled"]})
+
+
+@mcp.tool()
+def set_rules_enabled(enabled: bool) -> str:
+    """Switch standing rules on or off. Only when the user explicitly says so."""
+    cfg = rules.set_enabled(enabled)
+    return _j({"enabled": cfg["enabled"], "rules": len(cfg["rules"])})
+
+
+@mcp.tool()
+def conductor_pause() -> str:
+    """Kill switch: stop all automatic actions (rules). Watching and pushes continue."""
+    return _j(conductor.set_paused(True))
+
+
+@mcp.tool()
+def conductor_resume() -> str:
+    """Undo conductor_pause."""
+    return _j(conductor.set_paused(False))
+
+
+@mcp.tool()
+def audit_log(limit: int = 20) -> str:
+    """The most recent things the Conductor did on its own, and rule/workstream changes."""
+    return _j(conductor.read_audit(0, limit))
 
 
 def main() -> None:

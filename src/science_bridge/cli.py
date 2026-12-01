@@ -6,6 +6,13 @@
   scb send REF TEXT          send a message as you
   scb watch [--once]         stream attention-worthy events (for Monitor)
   scb doctor                 self-check: db readable, daemon reachable, login works
+
+Conductor:
+  scb ws                     workstreams (created from your projects the first time)
+  scb blocked                everything waiting on you
+  scb digest [--mark]        per-workstream digest since the last one
+  scb rules [show|test|on|off]   standing rules for routine cards; `test` replays your card history
+  scb pause | resume         kill switch for automatic actions
 """
 
 from __future__ import annotations
@@ -14,7 +21,7 @@ import argparse
 import json
 import sys
 
-from . import api, db, watch
+from . import api, conductor, db, digest, rules, watch
 
 
 def _table(sessions: list[db.Session]) -> None:
@@ -48,7 +55,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true")
     p.add_argument("--no-backup-check", action="store_true")
     sub.add_parser("doctor")
+    sub.add_parser("ws")
+    sub.add_parser("blocked")
+    p = sub.add_parser("digest")
+    p.add_argument("--mark", action="store_true", help="make this the baseline for the next digest")
+    p = sub.add_parser("rules")
+    p.add_argument("action", nargs="?", default="show", choices=["show", "test", "on", "off"])
+    sub.add_parser("pause")
+    sub.add_parser("resume")
     a = ap.parse_args(argv)
+
+    def dump(x) -> None:
+        print(json.dumps(x, indent=1, ensure_ascii=False, default=str))
 
     if a.cmd == "status":
         st = api.daemon_status()
@@ -78,6 +96,30 @@ def main(argv: list[str] | None = None) -> int:
         watch.run(interval=a.interval, stall_min=a.stall_min, once=a.once, check_backup=not a.no_backup_check)
     elif a.cmd == "doctor":
         return doctor()
+    elif a.cmd == "ws":
+        with db.connect() as conn:
+            for w in conductor.seed_workstreams(conn):
+                flag = "" if w.get("status") == "active" else f" ({w.get('status')})"
+                print(f"{w['id']:<42} {w.get('level', 'watch'):<8} {w['name'][:60]}{flag}")
+                for k in ("goal", "next", "blocked_on"):
+                    if w.get(k):
+                        print(f"{'':44}{k}: {w[k]}")
+    elif a.cmd == "blocked":
+        with db.connect() as conn:
+            dump(digest.blocked_on_me(conn))
+    elif a.cmd == "digest":
+        with db.connect() as conn:
+            dump(digest.build(conn, mark=a.mark))
+    elif a.cmd == "rules":
+        if a.action == "show":
+            dump({**rules.load(), "paused": conductor.load_config().get("paused")})
+        elif a.action == "test":
+            with db.connect() as conn:
+                dump(rules.backtest(conn, rules.load()))
+        else:
+            dump(rules.set_enabled(a.action == "on"))
+    elif a.cmd in ("pause", "resume"):
+        dump(conductor.set_paused(a.cmd == "pause"))
     return 0
 
 

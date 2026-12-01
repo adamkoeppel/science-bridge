@@ -1,0 +1,8 @@
+#!/bin/bash
+# Start the Conductor: a Claude Code session that watches your Claude Science workstreams,
+# answers routine cards by your rules, sends digests, and pushes to your phone.
+# Keeps the Mac awake (caffeinate) while it runs. Inside the session, run /remote-control
+# and open it from the Claude app.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec caffeinate -is claude "/conductor"

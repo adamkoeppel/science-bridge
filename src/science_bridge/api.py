@@ -118,6 +118,13 @@ class Client:
                 self.login()
                 return self._raw(method, path, body, query=query, auth_retry=False, raw=raw)
             detail = e.read().decode(errors="replace")[:500]
+            if e.code == 403 and "csrf" in detail and auth_retry:
+                # The daemon rotated its CSRF token (e.g. after a restart): reload the UI page
+                # to get a fresh operon_csrf cookie, then retry once.
+                self._raw("GET", "/", auth_retry=False, raw=True)
+                if self._cookie("operon_csrf") is None:
+                    self.login()
+                return self._raw(method, path, body, query=query, auth_retry=False, raw=raw)
             raise DaemonError(f"{method} {path} -> HTTP {e.code}: {detail}") from None
         except urllib.error.URLError as e:
             raise DaemonDown(f"cannot reach daemon at {self.base}: {e.reason}") from None

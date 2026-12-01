@@ -1,0 +1,27 @@
+# Example ~/.science-bridge/rules.yaml. Copy it, edit it, then `scb rules test` and `scb rules on`.
+# Hard limits in code: questions, settings changes, host-folder access, email and new-credential
+# cards always go to you; rules can only allow once, allow for this conversation, or deny.
+enabled: false
+rules:
+  - id: public-science-data
+    kind: network
+    decide: allow_once
+    hosts: ["*.gov", "*.edu", "data.example.org", "*.open-meteo.com"]   # "*.x" also matches "x"
+
+  - id: read-only-data-keys
+    kind: credential_access
+    decide: allow_once
+    names: [MY_DATA_API_KEY]          # every credential on the card must be listed
+
+  - id: package-installs
+    kind: local_exec
+    decide: allow_once
+    tools: [manage_packages, manage_environments]
+
+  - id: small-spend
+    kind: usage_checkpoint
+    decide: allow_once
+    max_usd: 20                       # only when the card states a dollar amount
+
+  # Optional on any rule: limit it to some workstreams
+  #   workstreams: [my-workstream-id]

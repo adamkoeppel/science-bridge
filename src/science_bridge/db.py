@@ -301,7 +301,7 @@ def pending_cards(conn: sqlite3.Connection, root_id: str | None = None) -> list[
     join = ("LEFT JOIN frame_blobs b ON b.frame_id = f.id AND b.kind = 'output'" if _has_blobs(conn) else "")
     dead = ",".join("'%s'" % d for d in _DEAD)
     sql = f"""SELECT f.id, f.root_frame_id, f.status, {out} AS output_data,
-                     r.name AS session_name, p.name AS project
+                     r.name AS session_name, p.name AS project, r.project_id AS project_id
              FROM frames f
              {join}
              LEFT JOIN frames r ON r.id = COALESCE(f.root_frame_id, f.id)
@@ -328,6 +328,7 @@ def pending_cards(conn: sqlite3.Connection, root_id: str | None = None) -> list[
                 "session_id": c.get("rootFrameId") or r["root_frame_id"] or r["id"],
                 "session_name": r["session_name"],
                 "project": r["project"],
+                "project_id": r["project_id"] or c.get("projectId"),
                 "created_at": c.get("createdAt"),
                 "card": _clean(c),
             })
