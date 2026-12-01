@@ -122,3 +122,7 @@ scb pause | resume    # kill switch for automatic actions
 ```bash
 uv run --group dev pytest -q
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

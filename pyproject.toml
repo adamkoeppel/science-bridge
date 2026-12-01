@@ -3,6 +3,7 @@ name = "science-bridge"
 version = "0.1.0"
 description = "Drive and monitor Claude Science from Claude Code (and so from your phone via Remote Control)."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.2,<2",
